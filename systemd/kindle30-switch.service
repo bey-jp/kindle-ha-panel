@@ -1,0 +1,15 @@
+[Unit]
+Description=Kindle30(WP4) HomeAssistant Touch Switch Panel
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/pi/kindle-ha-panel
+Environment="PYTHONUNBUFFERED=1"
+ExecStart=/usr/bin/python3 /home/pi/kindle-ha-panel/touch_daemon.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

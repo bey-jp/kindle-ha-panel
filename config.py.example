@@ -1,0 +1,23 @@
+# config.py の雛形。実際の値を入れたファイルを config.py として同じディレクトリに置く。
+# config.py は .gitignore で除外されているため、Gitには一切コミットされない。
+
+# --- Home Assistant ---
+HA_URL = "http://homeassistant.local:8123"
+# 長期アクセストークン。HA の プロフィール > セキュリティ > 長期アクセストークン で発行する。
+HA_TOKEN = "ここに長期アクセストークンを貼り付ける"
+
+# --- 対象Kindle (第10世代 WP4。45番機PW1はタッチ非対応と判明したため対象外) ---
+KINDLE_IP = "192.168.0.xx"  # Kindle の IP
+KINDLE_USER = "root"
+KINDLE_PASSWORD = "ここに Kindle の root パスワード"
+TOUCH_DEVICE = "/dev/input/event2"  # goodix-ts
+
+# --- パネル画像サイズ (WP4の画面解像度) ---
+PANEL_WIDTH = 1072
+PANEL_HEIGHT = 1448
+
+# --- MQTT (Mosquittoアドオン。switch.kindle30light 用、backlight_bridge.py が使う) ---
+MQTT_HOST = "localhost"
+MQTT_USERNAME = "homeassistant"
+MQTT_PASSWORD = "ここにMQTTパスワード"
+MQTT_PORT = 1883
