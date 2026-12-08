@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Kindle30(WP4) タッチスイッチパネルの画像生成 + 転送。
+Image generation + transfer for the Kindle (Paperwhite 4) touch switch panel.
 
-entities.py の BUTTONS 定義に従い PANEL_WIDTH x PANEL_HEIGHT のグリッド画像を作り、
-SSH(パスワード認証)/SFTP で Kindle に送り、eips で表示する。
+Builds a PANEL_WIDTH x PANEL_HEIGHT grid image from the buttons in entities.py,
+sends it to the Kindle over SSH (password auth) / SFTP, and shows it with eips.
 
-デザインはアニメ「シドニアの騎士」のモニター画面風
-(黒背景・薄いグレーの斜線ハッチ・グリッドの+ティック・警戒斜線)に寄せている。
-ボタン同士の区切りは「+」ティック付きのグリッド線のみが担い、ボタン単位の
-個別の枠線は描かない。フォントは極太の Noto Sans CJK JP Black
-(Debian/Raspberry Pi OS なら fonts-noto-cjk-extra パッケージ)。
+The design is inspired by the monitor screens in the anime "Knights of Sidonia"
+(black background, light gray diagonal hatching, + ticks on the grid, hazard stripes).
+Buttons are separated only by the grid lines with + ticks; individual buttons
+have no borders. The font is the extra-bold Noto Sans CJK JP Black
+(on Debian / Raspberry Pi OS: the fonts-noto-cjk-extra package). It covers Latin letters too.
 
-touch_daemon.py から「タップ→トグル後の再描画」としても呼ばれる。
-座標判定(touch_daemon.py)は本ファイルが決めるグリッドの行数・列数と対応しているため、
-COLS/ROWSやレイアウトを変更したら touch_daemon.py 側の GRID 設定も合わせて変更すること。
+Also called from touch_daemon.py to redraw after a tap toggles something.
+Hit-testing (touch_daemon.py) depends on the grid rows/columns defined here,
+so if you change COLS/ROWS or the layout, update the GRID settings in touch_daemon.py too.
 """
 
 import time
@@ -24,12 +24,13 @@ import paramiko
 
 import config
 from entities import PAGES, STATEFUL_DOMAINS
+from lang import M
 
 WIDTH, HEIGHT = config.PANEL_WIDTH, config.PANEL_HEIGHT
-COLS, ROWS = 3, 6  # 各ページの要素数(18)と一致させること
+COLS, ROWS = 3, 6  # must match the number of items per page (18)
 
-# 現在表示中のページ番号(0始まり)。touch_daemon.pyのnavボタン処理から
-# set_page()/next_page()/prev_page()経由で変更される。
+# Current page number (0-based). Changed from touch_daemon.py's nav button handling
+# via set_page()/next_page()/prev_page().
 CURRENT_PAGE = 0
 
 
@@ -47,9 +48,9 @@ def go_page(delta):
 
 FONT_PATH = "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc"
 
-# 1ページ目のアイコン用(HAと同じ Material Design Icons。@mdi/font 7.4.47 の webfont)。
-# entities.py の "icon": "mdi:xxx" を下のコードポイント表で文字に変換して描く。
-# 新しいアイコンを使うときは、materialdesignicons.css の .mdi-xxx::before の値を足すこと。
+# For icons (the same Material Design Icons as HA; the @mdi/font 7.4.47 webfont).
+# "icon": "mdi:xxx" in entities.py is turned into a character using the code point table below.
+# To use a new icon, add the value of .mdi-xxx::before from materialdesignicons.css.
 import os
 ICON_FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "fonts", "materialdesignicons-webfont.ttf")
@@ -83,18 +84,20 @@ HEADERS = {
 
 REMOTE_IMAGE = "/mnt/us/documents/kindle30_switch.png"
 
-# 直近に実際へ送信したflIntensity値。他ボタン操作でのrefresh()のたびに毎回
-# 無条件でlipc-set-propを送っていたところ、switch.kindle30light側と連動して
-# 意図せずトグルしてしまう不具合があったため、値が変わる時だけ送るようにする
-# (2026-09-25)。
+# The flIntensity value last actually sent. Sending lipc-set-prop unconditionally on every
+# refresh() caused switch.kindle30light to follow along and toggle unintentionally,
+# so it's only sent when the value changes
+# (2026-09-25).
 _last_backlight_value = None
 
-# 「工事現場の警戒斜線」を貼る特別扱いのボタン(SF モニター風の警告表示)
-HAZARD_ENTITY_IDS = {"lock.sesami_5_pro"}
+# Buttons that get the "construction site hazard stripes" (a sci-fi monitor style warning)
+# Default: every lock. Set HAZARD_ENTITY_IDS in config.py to choose specific entities.
+HAZARD_ENTITY_IDS = getattr(config, "HAZARD_ENTITY_IDS", None)
 
-# Kindle30本体のバックライト(MQTT経由)。OFFの間は黒地だと何も見えなくなるため、
-# パネル全体を白地に反転して表示する(2026-09-25)。
-BACKLIGHT_ENTITY_ID = "switch.kindle30light"
+# The Kindle's own front light (via MQTT). While it's OFF, a black background is invisible,
+# so the whole panel is inverted to a white background (2026-09-25).
+# Set BACKLIGHT_ENTITY_ID in config.py if your front light switch has a different name.
+BACKLIGHT_ENTITY_ID = getattr(config, "BACKLIGHT_ENTITY_ID", "switch.kindle30light")
 
 BLACK, WHITE = 0, 255
 
@@ -108,7 +111,7 @@ def _icon_font(size):
 
 
 def resolve_icon(btn, state):
-    """ボタンに描くアイコン名を返す(無ければNone)。鍵はHAと同じく状態で切り替える。"""
+    """Return the icon name to draw on the button (None if none). Locks switch by state, like HA."""
     icon = btn.get("icon")
     if icon and btn.get("domain") == "lock" and state == "unlocked":
         icon = "mdi:lock-open-variant"
@@ -116,7 +119,7 @@ def resolve_icon(btn, state):
 
 
 def draw_icon_and_label(draw, box, icon, label, text_color):
-    """box(x0,y0,x1,y1)の中に、上にアイコン・下にラベルを中央揃えで描く。"""
+    """Draw an icon on top and a label below, centered in box (x0,y0,x1,y1)."""
     bx0, by0, bx1, by1 = box
     bw, bh = bx1 - bx0, by1 - by0
     cx = (bx0 + bx1) // 2
@@ -137,7 +140,7 @@ def draw_icon_and_label(draw, box, icon, label, text_color):
 
 
 def fetch_state(entity_id):
-    """HAから現在のstateを取得する。取得失敗時はNoneを返す(OFF扱い)。"""
+    """Get the current state from HA. Returns None on failure (treated as OFF)."""
     try:
         r = requests.get(
             f"{config.HA_URL}/api/states/{entity_id}", headers=HEADERS, timeout=3
@@ -145,12 +148,12 @@ def fetch_state(entity_id):
         if r.status_code == 200:
             return r.json().get("state")
     except Exception as e:
-        print(f"[WARN] state取得失敗 {entity_id}: {e}")
+        print(M(f"[WARN] failed to get state {entity_id}: {e}", f"[WARN] state取得失敗 {entity_id}: {e}"))
     return None
 
 
 def cell_bounds(index):
-    """ボタンindexからグリッドのセル座標(x0,y0,x1,y1)を返す。touch_daemon.pyの座標判定と共通利用。"""
+    """Return the grid cell (x0,y0,x1,y1) for a button index. Shared with touch_daemon.py's hit-testing."""
     cell_w = WIDTH // COLS
     cell_h = HEIGHT // ROWS
     col = index % COLS
@@ -161,7 +164,7 @@ def cell_bounds(index):
 
 
 def button_at(x, y):
-    """タップ座標(x,y)がどのボタンindexに属するかを返す。範囲外はNone。"""
+    """Return the button index for a tap at (x,y). None if outside."""
     cell_w = WIDTH // COLS
     cell_h = HEIGHT // ROWS
     if not (0 <= x < WIDTH and 0 <= y < HEIGHT):
@@ -176,12 +179,12 @@ def button_at(x, y):
 
 
 # ==========================================
-# 装飾パーツ(SF モニター風: 黒背景+薄グレー斜線ハッチ・警戒斜線・+グリッド)
-# 斜線は全て「右上→左下」方向(実装上は素直な斜線を作ってから左右反転させている)
+# Decorations (sci-fi monitor style: black background + light gray hatching, hazard stripes, + grid)
+# All diagonals run top-right -> bottom-left (drawn as plain diagonals, then mirrored)
 # ==========================================
 
 def _diag_tile(w, h, spacing, fill, line_width, bg):
-    """左上→右下の斜線タイルを作り、左右反転して右上→左下に直す。"""
+    """Make a top-left -> bottom-right diagonal tile, then mirror it to top-right -> bottom-left."""
     tile = Image.new("L", (w, h), color=bg)
     d = ImageDraw.Draw(tile)
     for c in range(-h, w, spacing):
@@ -190,15 +193,15 @@ def _diag_tile(w, h, spacing, fill, line_width, bg):
 
 
 def _hatch_tile(w, h, spacing=20, line_width=2, bg=BLACK):
-    """薄いグレーの斜線タイル。背景が黒地/白地どちらでも斜線が見えるよう、
-    背景色に応じてグレーの濃さを変える(黒地→やや明るいグレー、白地→やや暗いグレー)。
+    """Light gray diagonal tile. So the lines show on both black and white backgrounds,
+    the gray level depends on the background (black -> lighter gray, white -> darker gray).
     """
     fill = 95 if bg == BLACK else 200
     return _diag_tile(w, h, spacing, fill, line_width, bg)
 
 
 def _hazard_tile(w, h, spacing=26, stripe_width=13, black=BLACK, white=WHITE):
-    """工事現場の警戒テープ風の太い黒白斜線タイル。"""
+    """Thick black-and-white diagonal tile like construction hazard tape."""
     return _diag_tile(w, h, spacing, black, stripe_width, white)
 
 
@@ -208,8 +211,8 @@ def draw_background_hatch(img, bg=BLACK):
 
 
 def draw_plus_grid(draw, line_color=WHITE):
-    """セルの境界線と、その交点に小さな「+」ティックを描く。
-    ボタン同士の区切りはこのグリッド線のみが担う(ボタン単位の個別枠線は描かない)。
+    """Draw the cell borders and small + ticks where they cross.
+    Buttons are separated only by these grid lines (no borders per button).
     """
     cell_w = WIDTH // COLS
     cell_h = HEIGHT // ROWS
@@ -228,12 +231,12 @@ def draw_plus_grid(draw, line_color=WHITE):
             draw.line([(x - tick, y), (x + tick, y)], fill=line_color, width=2)
             draw.line([(x, y - tick), (x, y + tick)], fill=line_color, width=2)
 
-    # 外枠(モニターの縁)
+    # outer frame (the monitor's edge)
     draw.rectangle([0, 0, WIDTH - 1, HEIGHT - 1], outline=line_color, width=4)
 
 
 def fit_font(draw, lines, max_text_width, max_total_height, max_size=72, min_size=22):
-    """全行が同じフォントサイズで、指定した幅・高さに収まる最大サイズを探す。"""
+    """Find the largest font size, the same for every line, that fits the given width and height."""
     size = max_size
     while size > min_size:
         font = _font(size)
@@ -248,11 +251,11 @@ def fit_font(draw, lines, max_text_width, max_total_height, max_size=72, min_siz
     return _font(min_size), min_size + 16
 
 
-TEXT_Y_OFFSET = 2  # 文字が少し上に寄って見えるため、全体を2pxほど下にずらす
+TEXT_Y_OFFSET = 2  # text looks a bit high, so shift everything down about 2 px
 
 
 def draw_label(draw, lines, cx, top_y, font, line_h, text_color):
-    """枠なしでラベルをそのまま描く(1行ずつ中央揃え)。"""
+    """Draw the label as is, without a frame (each line centered)."""
     y = top_y
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font)
@@ -264,13 +267,13 @@ def draw_label(draw, lines, cx, top_y, font, line_h, text_color):
 
 
 def draw_hazard_button(img, draw, cell, btn, is_on, icon=None):
-    """セサミ鍵専用のデザイン: 外周は警戒斜線のまま、内側の矩形だけがON/OFFで白黒反転する。
-    OFF=白地黒文字、ON=黒地白文字(通常ボタンと同じ反転ルール)。
+    """Design for the lock button: the outer ring keeps the hazard stripes, only the inner box inverts for ON/OFF.
+    OFF = black text on white, ON = white text on black (same as normal buttons).
     """
     hz = _hazard_tile(cell[2] - cell[0], cell[3] - cell[1])
     img.paste(hz, (cell[0], cell[1]))
 
-    # 斜線が最低1周期分は見えるよう、内側矩形は縞の1ピッチ以上内側にとる
+    # inner box sits at least one stripe pitch inside, so at least one full stripe shows
     inset = 32
     inner = [cell[0] + inset, cell[1] + inset, cell[2] - inset, cell[3] - inset]
     iw, ih = inner[2] - inner[0], inner[3] - inner[1]
@@ -302,11 +305,11 @@ def draw_hazard_button(img, draw, cell, btn, is_on, icon=None):
 
 
 def build_image(backlight_on=True):
-    # バックライトOFFの間は黒地だと何も見えないため、ページ全体の下地(空欄セルや
-    # グリッド線)はバックライトに応じて白黒を切り替える。ただし各ボタンの
-    # ON/OFF表示(白地黒文字=OFF、黒地白文字=ON)は下地の色に関係なく常に絶対値で
-    # 描く(以前は「ONは背景に溶け込ませる」実装だったため、下地を反転すると
-    # ON/OFFの見た目まで一緒に反転してしまっていた。2026-09-25修正)。
+    # While the front light is OFF, black is invisible, so the page background (empty cells and
+    # grid lines) switches between black and white with the front light. Each button's
+    # ON/OFF look (black on white = OFF, white on black = ON) is always drawn in absolute colors,
+    # whatever the background (it used to blend ON into the background, so inverting the background
+    # inverted the ON/OFF look too. Fixed 2026-09-25).
     page_bg = BLACK if backlight_on else WHITE
     grid_color = WHITE if backlight_on else BLACK
 
@@ -319,7 +322,7 @@ def build_image(backlight_on=True):
         x0, y0, x1, y1 = cell_bounds(i)
 
         if btn is None:
-            # 空欄セル: 下地テーマに関わらず常に白地(薄いグレー斜線入り)にする
+            # empty cell: always white (with light gray hatching), whatever the theme
             pad = 10
             cell = [x0 + pad, y0 + pad, x1 - pad, y1 - pad]
             tile = _hatch_tile(cell[2] - cell[0], cell[3] - cell[1], bg=WHITE)
@@ -329,30 +332,31 @@ def build_image(backlight_on=True):
         cell = [x0 + pad, y0 + pad, x1 - pad, y1 - pad]
         cx = (x0 + x1) // 2
 
-        # ページ送りボタン(nav)はHAの状態を持たないので常にOFF表示のまま
+        # page buttons (nav) have no HA state, so they're always drawn OFF
         is_on = False
         state = None
         if "nav" not in btn:
             if btn["domain"] == "select" and "data" in btn:
-                # 現在選択中のoption名と一致するボタンだけを強調表示する
+                # highlight only the button matching the currently selected option
                 state = fetch_state(btn["entity_id"])
                 is_on = state == btn["data"].get("option")
             elif "state_entity" in btn:
-                # 操作先(scriptなど)と状態表示に使うエンティティが別のボタン(例: 全トグル)
+                # buttons whose action target (a script, etc.) differs from the entity shown (e.g. toggle all)
                 state = fetch_state(btn["state_entity"])
                 is_on = state == STATE_ON_VALUES.get(btn["state_entity"].split(".")[0])
             elif btn["domain"] in STATEFUL_DOMAINS:
                 state = fetch_state(btn["entity_id"])
                 is_on = state == STATE_ON_VALUES.get(btn["domain"])
 
-            if btn["entity_id"] in HAZARD_ENTITY_IDS:
+            if (btn["entity_id"] in HAZARD_ENTITY_IDS if HAZARD_ENTITY_IDS is not None
+                    else btn["entity_id"].startswith("lock.")):
                 draw_hazard_button(img, draw, cell, btn, is_on,
                                    icon=resolve_icon(btn, state))
                 continue
 
-        # OFF: 白地(薄いグレー斜線入り)に黒文字
-        # ON : 黒地(薄いグレー斜線入り)に白文字
-        # ページ全体の下地色(page_bg)に関わらず、常にこの絶対色で描く。
+        # OFF: black text on white (with light gray hatching)
+        # ON : white text on black (with light gray hatching)
+        # always drawn in these absolute colors, whatever the page background (page_bg).
         cell_w, cell_h = cell[2] - cell[0], cell[3] - cell[1]
         cell_bg = BLACK if is_on else WHITE
         text_color = WHITE if is_on else BLACK
@@ -392,23 +396,23 @@ def push_to_kindle(img, backlight_on=True):
             timeout=15,
         )
 
-        # タッチを生かすため powerd は落とさず、スクリーンセーバーだけ防止する
+        # keep powerd running so touch keeps working; only prevent the screensaver
         _, stdout, _ = ssh.exec_command(
             "lipc-set-prop -i com.lab126.powerd preventScreenSaver 1"
         )
         stdout.read()
 
-        # statusbar(Kindle純正の時計/バッテリー表示)がパネルの上に重なって
-        # 出てくるため止める。タッチには影響しない。
+        # the statusbar (the Kindle's own clock/battery) shows up on top of the panel,
+        # so stop it. It doesn't affect touch.
         _, stdout, _ = ssh.exec_command("initctl stop statusbar")
         stdout.read()
 
-        # Kindle純正UI(framework = ホーム画面 KPPMainApp)が裏で動いていると、
-        # パネルへのタップがホーム画面にも届き、ホーム画面が再描画されてパネルを
-        # 上書きしてしまう(「次へ」でKindleのトップページが出るバグ、2026-11-08)。
-        # タッチは /dev/input/event2 を直接読んでいるので framework は不要。
-        # 動いている時だけ止める(Kindle再起動で復活するため毎回確認する)。
-        # 純正UIに戻すときは Kindle で `initctl start framework`。
+        # If the Kindle's own UI (framework = the KPPMainApp home screen) runs in the background,
+        # taps on the panel also reach the home screen, which redraws over the panel
+        # (bug where "Next" showed the Kindle home page, 2026-11-08).
+        # Touch is read directly from /dev/input/event2, so framework isn't needed.
+        # Stop it only if it's running (it comes back after a Kindle reboot, so check every time).
+        # To go back to the stock UI, run `initctl start framework` on the Kindle.
         _, stdout, _ = ssh.exec_command(
             "initctl status framework | grep -q running && initctl stop framework; true"
         )
@@ -421,9 +425,9 @@ def push_to_kindle(img, backlight_on=True):
         _, stdout, _ = ssh.exec_command(f"eips -c ; sleep 1 ; eips -f -g {REMOTE_IMAGE}")
         stdout.read()
 
-        # switch.kindle30light(MQTT)の状態に合わせてバックライトを設定する。
-        # 値が前回と同じなら送らない(無条件送信だと他ボタン操作のたびに
-        # switch.kindle30light側が連動してトグルしてしまう不具合があった)。
+        # set the front light to match switch.kindle30light (MQTT).
+        # don't send if the value is unchanged (sending unconditionally made
+        # switch.kindle30light toggle along on every other button press).
         global _last_backlight_value
         backlight_value = 12 if backlight_on else 0
         if backlight_value != _last_backlight_value:
@@ -433,7 +437,7 @@ def push_to_kindle(img, backlight_on=True):
             stdout.read()
             _last_backlight_value = backlight_value
 
-        print("Kindle30 スイッチパネルの更新が完了しました。")
+        print(M("Kindle switch panel updated.", "Kindle30 スイッチパネルの更新が完了しました。"))
     finally:
         ssh.close()
 

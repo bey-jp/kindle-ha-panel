@@ -1,23 +1,30 @@
-# config.py の雛形。実際の値を入れたファイルを config.py として同じディレクトリに置く。
-# config.py は .gitignore で除外されているため、Gitには一切コミットされない。
+# Template for config.py. Put a copy with your real values in the same folder as config.py.
+# config.py is in .gitignore, so it never gets committed.
+# config.py の雛形。実際の値を入れたファイルを config.py として同じフォルダに置く（.gitignore 済み）。
 
 # --- Home Assistant ---
 HA_URL = "http://homeassistant.local:8123"
-# 長期アクセストークン。HA の プロフィール > セキュリティ > 長期アクセストークン で発行する。
-HA_TOKEN = "ここに長期アクセストークンを貼り付ける"
+# Long-lived access token: HA profile > Security > Long-lived access tokens
+HA_TOKEN = "PASTE_YOUR_LONG_LIVED_ACCESS_TOKEN_HERE"
 
-# --- 対象Kindle (第10世代 WP4。45番機PW1はタッチ非対応と判明したため対象外) ---
-KINDLE_IP = "192.168.0.xx"  # Kindle の IP
+# --- Kindle (tested on a Paperwhite 10th gen / PW4) ---
+KINDLE_IP = "192.168.0.xx"  # the Kindle's IP address
 KINDLE_USER = "root"
-KINDLE_PASSWORD = "ここに Kindle の root パスワード"
-TOUCH_DEVICE = "/dev/input/event2"  # goodix-ts
+KINDLE_PASSWORD = "YOUR_KINDLE_ROOT_PASSWORD"
+TOUCH_DEVICE = "/dev/input/event2"  # goodix-ts on the PW4
 
-# --- パネル画像サイズ (WP4の画面解像度) ---
+# --- Panel image size (PW4 screen resolution) ---
 PANEL_WIDTH = 1072
 PANEL_HEIGHT = 1448
 
-# --- MQTT (Mosquittoアドオン。switch.kindle30light 用、backlight_bridge.py が使う) ---
+# --- MQTT (e.g. the Mosquitto add-on; used by backlight_bridge.py for the front light switch) ---
 MQTT_HOST = "localhost"
 MQTT_USERNAME = "homeassistant"
-MQTT_PASSWORD = "ここにMQTTパスワード"
+MQTT_PASSWORD = "YOUR_MQTT_PASSWORD"
 MQTT_PORT = 1883
+
+# --- Optional ---
+# Buttons drawn with hazard stripes (default: every lock.* entity)
+# HAZARD_ENTITY_IDS = {"lock.front_door"}
+# HA switch for the Kindle front light (see backlight_bridge.py)
+# BACKLIGHT_ENTITY_ID = "switch.kindle30light"

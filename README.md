@@ -1,75 +1,86 @@
 # Kindle HA Panel
 
-脱獄した Kindle の e-ink 画面とタッチパネルを、Home Assistant のスイッチパネルにします。
+**English** | [日本語](README.ja.md)
 
-- 3列×6段 = 18 ボタン × 複数ページ。タップで照明・家電・鍵を操作
-- ON は黒地に白文字、OFF は白地に黒文字
-- SF モニター風のデザイン（斜線ハッチ、+ 字のグリッド、鍵ボタンは警戒テープ）
-- Kindle のフロントライトを HA のスイッチにする MQTT ブリッジ付き
-- **Kindle 側には何もインストールしません。** 処理はすべて Raspberry Pi などのサーバー側の Python です
+Turn a jailbroken Kindle's e-ink screen and touch panel into a Home Assistant switch panel.
 
-検証環境: Kindle Paperwhite 第10世代（PW4、1072x1448、タッチ goodix-ts）、Raspberry Pi 5、Home Assistant 2026.11
+![Panel (English labels)](images/panel_en.png)
 
-## 仕組み
+- 3 columns × 6 rows = 18 buttons × multiple pages. Tap to control lights, appliances and locks
+- ON is white text on black, OFF is black text on white
+- Sci-fi monitor style design (diagonal hatching, a grid with + ticks, hazard tape on lock buttons)
+- Comes with an MQTT bridge that turns the Kindle's front light into an HA switch
+- **Nothing is installed on the Kindle.** Everything runs as Python on a server such as a Raspberry Pi
+
+Tested with: Kindle Paperwhite 10th gen (PW4, 1072x1448, goodix-ts touch), Raspberry Pi 5, Home Assistant 2026.11
+
+## How it works
 
 ```
-[Kindle]  タッチ（/dev/input/event2）
-   │  SSH で cat /dev/input/event2 を読み続ける
+[Kindle]  touch (/dev/input/event2)
+   │  keeps reading cat /dev/input/event2 over SSH
    ▼
-[サーバー: touch_daemon.py]  タップ位置 → ボタン → HA の REST API でサービス呼び出し
+[server: touch_daemon.py]  tap position → button → call the service via HA's REST API
    │
-[panel.py]  HA から状態を取得 → パネル画像を作る → SFTP で送って eips で表示
+[panel.py]  get states from HA → build the panel image → send it over SFTP and show it with eips
    ▼
-[Kindle の画面を書き換え]
+[the Kindle's screen is redrawn]
 ```
 
-## 必要なもの
+## Requirements
 
-- 脱獄済みで、SSH（USBNetLite など）で root ログインできる Kindle
-  - 脱獄の手順は各ツールの配布元に従ってください。**ファームの自動更新で脱獄が外れることがある**ので、機内モードか更新停止をおすすめします。
-- Python 3 が動くサーバー（Raspberry Pi など）
+- A jailbroken Kindle you can log in to as root over SSH (USBNetLite, etc.)
+  - Follow each tool's own instructions to jailbreak. **Automatic firmware updates can remove the jailbreak**, so airplane mode or blocking updates is recommended.
+- A server that runs Python 3 (a Raspberry Pi, etc.)
 - `pip install -r requirements.txt`
-- フォント: Noto Sans CJK JP Black（Raspberry Pi OS / Debian なら `sudo apt install fonts-noto-cjk-extra`）
-- Home Assistant の長期アクセストークン
+- Font: Noto Sans CJK JP Black (on Raspberry Pi OS / Debian: `sudo apt install fonts-noto-cjk-extra`). It covers Latin letters too
+- A Home Assistant long-lived access token
 
-## セットアップ
+## Setup
 
-1. `config.py.example` を `config.py` にコピーして、HA の URL・トークン、Kindle の IP・パスワードを書きます。
-2. タッチデバイスを確認します: Kindle で `cat /proc/bus/input/devices`。PW4 は `/dev/input/event2`（goodix-ts）でした。
-   機種が違う場合は、画面の四隅をタップして座標が画面のピクセルと一致するか確認してください（PW4 は補正不要でした）。
-3. `entities.py` でボタンを設定します（下記）。
-4. 動作確認: `python3 touch_daemon.py`
-5. 常駐させる: `systemd/kindle30-switch.service` のパスとユーザーを直して `/etc/systemd/system/` に置き、
+1. Copy `config.py.example` to `config.py` and fill in HA's URL and token, and the Kindle's IP and password.
+2. Check the touch device: on the Kindle, `cat /proc/bus/input/devices`. On the PW4 it was `/dev/input/event2` (goodix-ts).
+   On other models, tap the four corners of the screen and check that the coordinates match the screen pixels (no correction was needed on the PW4).
+3. Set up the buttons in `entities.py` (below).
+4. Test: `python3 touch_daemon.py`
+5. Run it permanently: fix the paths and user in `systemd/kindle30-switch.service`, put it in `/etc/systemd/system/`, then
    `sudo systemctl enable --now kindle30-switch`
 
-## ボタンの設定（entities.py）
+## Buttons (entities.py)
 
-1 ページ = 18 個のリスト。左上から右へ、上から下へ並びます。空きマスは `None`。
+One page = a list of 18 items, left to right, top to bottom. Use `None` for an empty cell.
 
 ```python
-{"label": "洗面", "icon": "mdi:lightbulb", "domain": "light", "service": "toggle",
- "entity_id": "light.washroom"},
-{"label": "全照明", "icon": "mdi:lightbulb-group", "domain": "script", "service": "turn_on",
+{"label": "Bath", "icon": "mdi:lightbulb", "domain": "light", "service": "toggle",
+ "entity_id": "light.bathroom"},
+{"label": "All lights", "icon": "mdi:lightbulb-group", "domain": "script", "service": "turn_on",
  "entity_id": "script.all_toggle", "state_entity": "input_boolean.all_power"},
-{"label": "次へ", "icon": "mdi:arrow-right-bold", "nav": "next"},
+{"label": "Next", "icon": "mdi:arrow-right-bold", "nav": "next"},
 ```
 
-| キー | 意味 |
+| Key | Meaning |
 |---|---|
-| `label` | 表示名（`\n` で 2 行） |
-| `icon` | アイコン（`mdi:` 名）。書くとアイコン＋ラベル、書かないと文字だけ |
-| `domain` / `service` / `entity_id` | 呼び出す HA のサービス |
-| `data` | サービスに渡す追加データ（例 `select_option` の `{"option": "..."}`） |
-| `state_entity` | ON/OFF の表示だけ別の entity を見る |
-| `nav` | `"next"` / `"prev"` でページ送り |
+| `label` | Text on the button (`\n` for two lines) |
+| `icon` | Icon (`mdi:` name). With it: icon + label. Without it: text only |
+| `domain` / `service` / `entity_id` | The HA service to call |
+| `data` | Extra data for the service (e.g. `{"option": "..."}` for `select_option`) |
+| `state_entity` | Show the ON/OFF state of a different entity |
+| `nav` | `"next"` / `"prev"` to change pages |
 
-アイコンを増やすときは `panel.py` の `MDI_CODEPOINTS` にコードポイントを追加します。
-`lock` は状態を見て施錠/解錠を出し分けます（HA に lock.toggle が無いため）。
+The included `entities.py` is an English example. The author's real setup (with Japanese labels) is in `examples/entities_ja.py`.
 
-## フロントライト（任意）
+To add icons, add their code points to `MDI_CODEPOINTS` in `panel.py`.
+For `lock`, it locks or unlocks depending on the state (HA has no lock.toggle). Lock buttons get hazard stripes (choose which with `HAZARD_ENTITY_IDS` in `config.py`).
 
-`backlight_bridge.py` は MQTT の `kindle/backlight/set`（ON/OFF）を受けて Kindle のフロントライトを切り替え、
-`kindle/backlight/state` に状態を返します。HA 側は MQTT スイッチとして登録します:
+## Messages
+
+What appears on the panel is exactly the `label` text from `entities.py`.
+Terminal and log messages are in English, or in Japanese when the system language is Japanese (`LANG=ja_JP...`).
+
+## Front light (optional)
+
+`backlight_bridge.py` listens on MQTT `kindle/backlight/set` (ON/OFF), switches the Kindle's front light,
+and reports the state on `kindle/backlight/state`. On the HA side, add it as an MQTT switch:
 
 ```yaml
 mqtt:
@@ -79,16 +90,20 @@ mqtt:
       state_topic: kindle/backlight/state
 ```
 
-## ハマりどころ
+While the front light is off, the panel switches to a white background so it stays readable.
+If your switch has a different entity ID, set `BACKLIGHT_ENTITY_ID` in `config.py`.
 
-- `initctl stop powerd` すると**タッチが効かなくなる**機種があります。スリープ防止は `lipc-set-prop -i com.lab126.powerd preventScreenSaver 1` を使っています。
-- 純正 UI の時計やバッテリー表示が重なるので、表示のたびに `initctl stop statusbar` しています。
-- e-ink なので、タップから表示が変わるまで数秒かかります。
+## Gotchas
 
-## ライセンス
+- On some models, `initctl stop powerd` **disables touch**. To stop sleeping, this uses `lipc-set-prop -i com.lab126.powerd preventScreenSaver 1` instead.
+- The stock UI's clock and battery indicator draw over the panel, so it runs `initctl stop statusbar` every time it draws.
+- The stock UI (framework) also receives taps and can redraw over the panel, so it's stopped while the panel is shown. To go back to the stock UI, run `initctl start framework` on the Kindle.
+- It's e-ink, so it takes a few seconds from a tap until the screen changes.
 
-- このリポジトリのコード: MIT License（`LICENSE`）
-- `fonts/materialdesignicons-webfont.ttf`（@mdi/font 7.4.47）: Pictogrammers（https://pictogrammers.com/docs/general/license/）
-- 脱獄はメーカーの保証外です。自己責任でご利用ください。
+## License
 
-紹介記事: https://bey.jp/
+- Code in this repository: MIT License (`LICENSE`)
+- `fonts/materialdesignicons-webfont.ttf` (@mdi/font 7.4.47): Pictogrammers (https://pictogrammers.com/docs/general/license/)
+- Jailbreaking voids the manufacturer's warranty. Use at your own risk.
+
+Blog (Japanese): https://bey.jp/

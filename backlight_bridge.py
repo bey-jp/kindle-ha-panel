@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Kindle30 バックライト MQTT ブリッジ
+"""Kindle front light MQTT bridge
 
-HA の MQTT スイッチ switch.kindle30light(configuration.yaml の unique_id: desk_backlight_kindle)
-の実体。command_topic を購読して Kindle30 へ SSH で flIntensity を設定し、
-結果を state_topic へ retain で書き戻す(HA 側は optimistic: false)。
+The backend of the HA MQTT switch (e.g. switch.kindle30light). Subscribes to command_topic,
+sets flIntensity on the Kindle over SSH, and writes the result back to state_topic with retain
+(optimistic: false on the HA side).
 
-2026-11-06: GameSir-T4L-Lite/bridge/bridge.py に同居していたものを分離。
-旧実装は on_connect 内の SSH 例外で paho のネットワークスレッドが落ち、
-以後スイッチが効かなくなっていたため、SSH 失敗はすべてログに出して握る。
+An earlier version let an SSH exception in on_connect kill paho's network thread,
+after which the switch stopped working, so every SSH failure is now logged and swallowed.
 """
 import logging
 import time
@@ -16,6 +15,7 @@ import paho.mqtt.client as mqtt
 import paramiko
 
 import config
+from lang import M
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("kindle30_backlight")
@@ -23,11 +23,11 @@ logging.getLogger("paramiko").setLevel(logging.WARNING)
 
 SET_TOPIC = "kindle/backlight/set"
 STATE_TOPIC = "kindle/backlight/state"
-ON_VALUE = 12  # panel.py の点灯時の値と揃える(0-24)
+ON_VALUE = 12  # match the "on" value in panel.py (0-24)
 
 
 def kindle_ssh(command):
-    """Kindle30 でコマンドを実行して (stdout, stderr) を返す。接続失敗時は None。"""
+    """Run a command on the Kindle and return (stdout, stderr). None if the connection fails."""
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
@@ -43,7 +43,7 @@ def kindle_ssh(command):
             stderr.read().decode(errors="replace").strip(),
         )
     except Exception as e:
-        log.error("Kindle30(%s) へのSSH失敗: %s", config.KINDLE_IP, e)
+        log.error(M("SSH to the Kindle (%s) failed: %s", "Kindle30(%s) へのSSH失敗: %s"), config.KINDLE_IP, e)
         return None
     finally:
         ssh.close()
@@ -57,7 +57,7 @@ def get_backlight():
     try:
         return int(out)
     except ValueError:
-        log.error("flIntensity の取得に失敗: out=%r err=%r", out, err)
+        log.error(M("failed to read flIntensity: out=%r err=%r", "flIntensity の取得に失敗: out=%r err=%r"), out, err)
         return None
 
 
@@ -68,38 +68,38 @@ def set_backlight(on):
         return False
     _, err = res
     if err:
-        log.error("flIntensity の設定に失敗: %s", err)
+        log.error(M("failed to set flIntensity: %s", "flIntensity の設定に失敗: %s"), err)
         return False
-    log.info("バックライトを %s に設定 (flIntensity=%d)", "ON" if on else "OFF", value)
+    log.info(M("front light set to %s (flIntensity=%d)", "バックライトを %s に設定 (flIntensity=%d)"), "ON" if on else "OFF", value)
     return True
 
 
 def on_connect(client, userdata, flags, rc):
     try:
         if rc != 0:
-            log.error("MQTT接続失敗 rc=%s", rc)
+            log.error(M("MQTT connection failed rc=%s", "MQTT接続失敗 rc=%s"), rc)
             return
-        log.info("MQTT接続成功")
+        log.info(M("MQTT connected", "MQTT接続成功"))
         client.subscribe(SET_TOPIC)
         current = get_backlight()
         if current is not None:
             payload = "ON" if current > 0 else "OFF"
             client.publish(STATE_TOPIC, payload, retain=True)
-            log.info("起動時のバックライト状態を反映: %s (flIntensity=%d)", payload, current)
+            log.info(M("published the front light state at startup: %s (flIntensity=%d)", "起動時のバックライト状態を反映: %s (flIntensity=%d)"), payload, current)
     except Exception:
-        log.exception("on_connect で例外")
+        log.exception(M("exception in on_connect", "on_connect で例外"))
 
 
 def on_message(client, userdata, msg):
     try:
         payload = msg.payload.decode(errors="replace").strip().upper()
         if payload not in ("ON", "OFF"):
-            log.warning("不明なペイロード: %r", payload)
+            log.warning(M("unknown payload: %r", "不明なペイロード: %r"), payload)
             return
         if set_backlight(payload == "ON"):
             client.publish(STATE_TOPIC, payload, retain=True)
     except Exception:
-        log.exception("on_message で例外")
+        log.exception(M("exception in on_message", "on_message で例外"))
 
 
 def main():
@@ -113,7 +113,7 @@ def main():
             client.connect(config.MQTT_HOST, config.MQTT_PORT, keepalive=60)
             break
         except Exception as e:
-            log.error("MQTTブローカーに接続できません: %s。10秒後に再試行します", e)
+            log.error(M("can't connect to the MQTT broker: %s. Retrying in 10 s", "MQTTブローカーに接続できません: %s。10秒後に再試行します"), e)
             time.sleep(10)
     client.loop_forever(retry_first_connection=True)
 
